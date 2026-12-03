@@ -1,9 +1,13 @@
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import {
   createEntry,
   downloadEntries,
+  getEntry,
   listEntries,
+  loadHealthEvidence,
+  loadHealthRatingPreview,
   moduleMeta,
   runAction as applyAction,
   loadStationMap,
@@ -13,6 +17,7 @@ import type { EntryRow } from '@/data/types'
 
 export function useWorkbench(moduleKey: string) {
   const meta = moduleMeta(moduleKey)
+  const router = useRouter()
   const rows = ref<EntryRow[]>([])
   const total = ref(0)
   const errorMessage = ref('')
@@ -21,6 +26,13 @@ export function useWorkbench(moduleKey: string) {
   const showCreate = ref(false)
   const creating = ref(false)
   const createValues = ref<Record<string, string>>({})
+
+  // 详情抽屉：回查健康判定采用单、复测版本链与原测量留存
+  const showDetail = ref(false)
+  const detailLoading = ref(false)
+  const detailRow = ref<any>(null)
+  const detailEvidence = ref<any>(null)
+  const detailPreview = ref<any>(null)
 
   // 跨模块面板数据
   const stationMapData = ref<any>(null)
@@ -55,6 +67,33 @@ export function useWorkbench(moduleKey: string) {
       count: rows.value.filter((row) => String(row.status) === status).length,
     })),
   )
+
+  // 健康判定待办：原班和新接手分析员都能看到本轮还差什么才能确认
+  const pendingHealthChecks = computed(() => {
+    if (meta.key !== 'sea_area_health') return []
+    return rows.value
+      .filter((row) => String(row.status) === '待确认')
+      .map((row) => {
+        const waiting = row['证据快照']?.['待回执复测'] ?? []
+        return {
+          id: row.id,
+          ticket: row['判定单号'],
+          station: row['监测站点'],
+          grade: row['健康分级'],
+          dissolvedOxygen: row['采用溶解氧'],
+          salinity: row['采用盐度'],
+          version: row['证据版本'],
+          waitingCount: waiting.length,
+          waiting: waiting,
+          todo: row['待办说明'],
+          confirmable: waiting.length === 0,
+        }
+      })
+  })
+
+  function openModule(module: string) {
+    void router.push(`/${module}`)
+  }
 
   function extractCrossLinks(row: EntryRow): string[] {
     const links: string[] = []
@@ -109,9 +148,42 @@ export function useWorkbench(moduleKey: string) {
       const result = await applyAction(meta.key, Number(row.id), action)
       if (!result.ok) throw new Error(result.message)
       await reload()
+      if (showDetail.value) await openDetail(Number(row.id))
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }
+  }
+
+  async function openDetail(id: number) {
+    showDetail.value = true
+    detailLoading.value = true
+    detailRow.value = null
+    detailEvidence.value = null
+    detailPreview.value = null
+    try {
+      detailRow.value = await getEntry(meta.key, id)
+      if (meta.key === 'sea_area_health') {
+        const ticket = detailRow.value['判定单号']
+        if (ticket) {
+          detailEvidence.value = await loadHealthEvidence(ticket)
+          detailPreview.value = await loadHealthRatingPreview(
+            String(detailRow.value['监测站点'] ?? ''),
+            detailRow.value['关联样品编号'] ? String(detailRow.value['关联样品编号']) : undefined,
+          )
+        }
+      }
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '详情读取失败'
+    } finally {
+      detailLoading.value = false
+    }
+  }
+
+  function closeDetail() {
+    showDetail.value = false
+    detailRow.value = null
+    detailEvidence.value = null
+    detailPreview.value = null
   }
 
   async function loadPanelData() {
@@ -158,18 +230,27 @@ export function useWorkbench(moduleKey: string) {
     showCreate,
     creating,
     createValues,
+    showDetail,
+    detailLoading,
+    detailRow,
+    detailEvidence,
+    detailPreview,
     stationMapData,
     redTideData,
     redTideRisk,
     stats,
     stationChains,
     statusSummary,
+    pendingHealthChecks,
     extractCrossLinks,
     resetFilters,
     exportRows,
     openCreate,
     submitCreate,
     runAction,
+    openDetail,
+    closeDetail,
+    openModule,
     reload,
   }
 }

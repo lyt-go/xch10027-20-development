@@ -393,8 +393,14 @@ class CrossModule:
 
     @staticmethod
     def time_series_quality(store, station: str, months: int = 3) -> dict:
-        """水质时间序列分析：返回指定站点最近N个月的数据变化趋势。"""
-        rows = CrossModule.water_quality_by_station(store, station)
+        """水质时间序列分析：返回指定站点最近N个月的数据变化趋势。
+
+        当前趋势只画各参数的生效版本：被复测替代的旧测量保留在版本链中可回查，
+        但不作为独立数值进入趋势，避免同一采样点同一参数被重复绘制。
+        """
+        from app.services.water_evidence import effective_quality_row
+        rows = [effective_quality_row(store, r)
+                for r in CrossModule.water_quality_by_station(store, station)]
         if not rows:
             return {"station": station, "error": "无水质数据"}
         temps, sals, do_vals = [], [], []
@@ -460,9 +466,20 @@ class CrossModule:
                 "role": "基础枢纽",
             },
             "water_quality": {
-                "provides_to": ["nutrient_monitor", "red_tide_alert", "assessment_report"],
+                "provides_to": ["nutrient_monitor", "red_tide_alert", "assessment_report",
+                                "water_quality_retest", "sea_area_health"],
                 "depends_on": ["station_register", "equipment_deploy"],
                 "role": "观测数据源",
+            },
+            "water_quality_retest": {
+                "provides_to": ["sea_area_health"],
+                "depends_on": ["water_quality"],
+                "role": "复测版本源",
+            },
+            "sea_area_health": {
+                "provides_to": ["assessment_report"],
+                "depends_on": ["water_quality", "water_quality_retest"],
+                "role": "健康判定采用单",
             },
             "nutrient_monitor": {
                 "provides_to": ["red_tide_alert", "assessment_report", "biodiversity_index"],

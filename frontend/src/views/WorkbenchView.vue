@@ -72,6 +72,35 @@
         </article>
       </div>
     </div>
+    <!-- 海域健康判定待办面板：列出待确认判定单及缺哪些回执才能确认 -->
+    <div v-if="meta.key === 'sea_area_health'" class="health-todo-panel">
+      <h3 class="dash-title">健康判定续办待办</h3>
+      <p v-if="!pendingHealthChecks.length" class="todo-empty">没有待确认的判定单，全部健康判定均已定稿。</p>
+      <div v-else class="todo-grid">
+        <article
+          v-for="item in pendingHealthChecks"
+          :key="String(item.id)"
+          class="todo-card"
+          :class="item.confirmable ? 'ready' : 'blocked'"
+        >
+          <div class="todo-head">
+            <strong>{{ item.ticket }}</strong>
+            <span class="todo-status">{{ item.confirmable ? '可确认' : '等待复测回执' }}</span>
+          </div>
+          <span>{{ item.station }} | 当前分级：<strong>{{ item.grade }}</strong></span>
+          <span>采用溶氧：{{ item.dissolvedOxygen }}（{{ item.version }}） | 盐度：{{ item.salinity }}</span>
+          <span v-if="item.waitingCount" class="todo-waiting">
+            待回执 {{ item.waitingCount }} 条：
+            <em v-for="(w, wi) in item.waiting" :key="String(wi)">{{ w['复测编号'] }}（{{ w['复测参数'] }} {{ w['复测读数'] }} {{ w['版本号'] }}）</em>
+          </span>
+          <span v-else class="todo-ok">证据链齐备，可执行确认结果</span>
+          <div class="todo-actions">
+            <button class="link" type="button" :data-testid="`detail-${item.id}`" @click="openDetail(Number(item.id))">查看采用单</button>
+            <button class="link" type="button" @click="openModule('water_quality_retest')">前往复测办理</button>
+          </div>
+        </article>
+      </div>
+    </div>
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -105,6 +134,14 @@
           <td>{{ row.status }}</td>
           <td class="cross-links-cell"><span class="cross-link-tag" v-for="(link, lk) in extractCrossLinks(row)" :key="String(lk)">{{ link }}</span></td>
           <td class="row-actions">
+            <button
+              class="link"
+              type="button"
+              :data-testid="`open-detail-${row.id}`"
+              @click="openDetail(Number(row.id))"
+            >
+              详情
+            </button>
             <button
               v-for="action in meta.actions"
               :key="action"
@@ -140,6 +177,119 @@
       </form>
     </div>
 
+    <div v-if="showDetail" class="modal-backdrop" data-testid="detail-modal" @click.self="closeDetail">
+      <section class="modal detail-modal">
+        <header class="detail-head">
+          <h3>{{ meta.entity }}详情</h3>
+          <button class="btn ghost" type="button" @click="closeDetail">关闭</button>
+        </header>
+        <p v-if="detailLoading" class="detail-loading">正在读取详情…</p>
+        <template v-else-if="detailRow">
+          <dl class="detail-fields">
+            <template v-for="field in meta.fields" :key="field">
+              <div v-if="detailRow[field] !== undefined && detailRow[field] !== ''" class="detail-field">
+                <dt>{{ field }}</dt>
+                <dd>{{ detailRow[field] }}</dd>
+              </div>
+            </template>
+            <div class="detail-field">
+              <dt>当前状态</dt>
+              <dd>{{ detailRow.status }}</dd>
+            </div>
+          </dl>
+
+          <!-- 水质监测：复测版本链与旧值留存 -->
+          <div v-if="meta.key === 'water_quality'" class="detail-section">
+            <h4>复测版本与生效值</h4>
+            <p v-if="!detailRow['_复测版本链']?.length" class="todo-empty">该采样记录暂无复测，各参数均沿用原条目。</p>
+            <table v-else class="data-table inner-table">
+              <thead>
+                <tr><th>版本</th><th>复测参数</th><th>原读数</th><th>复测读数</th><th>状态</th><th>复测日期</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="v in detailRow['_复测版本链']" :key="String(v.id)">
+                  <td>{{ v['版本号'] }}</td>
+                  <td>{{ v['复测参数'] }}</td>
+                  <td>{{ v['原读数'] }}</td>
+                  <td>{{ v['复测读数'] }}</td>
+                  <td>{{ v.status }}</td>
+                  <td>{{ v['复测日期'] }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <h4>各参数当前生效值（旧测量留存可回查）</h4>
+            <ul class="trace-list">
+              <li v-for="(trace, param) in detailRow['_version_trace']" :key="String(param)">
+                <strong>{{ param }}</strong>：当前 {{ trace.value }}
+                <span class="trace-meta">来源 {{ trace.source }}（{{ trace.version }}）</span>
+                <span v-if="trace.superseded" class="trace-old">原测量 {{ trace.original_value }} 已留存</span>
+                <span v-else class="trace-keep">沿用原条目</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- 水质复测版本：版本链与当前生效对照 -->
+          <div v-if="meta.key === 'water_quality_retest'" class="detail-section">
+            <h4>版本链与生效情况</h4>
+            <p class="todo-empty">
+              当前生效读数：{{ detailRow['_当前生效读数'] ?? '—' }}（{{ detailRow['_当前生效版本'] ?? '—' }}）；
+              原读数留存：{{ detailRow['_原读数留存'] ?? '—' }}
+            </p>
+            <p class="todo-empty">版本链：{{ detailRow['_版本链'] }}</p>
+            <p class="todo-empty">复测只替代「{{ detailRow['监测站点'] }}」的「{{ detailRow['复测参数'] }}」，同一水样其它参数与邻近站记录不受影响。</p>
+            <div class="todo-actions">
+              <button class="btn" type="button" @click="openModule('water_quality')">打开水质监测原请求</button>
+            </div>
+          </div>
+
+          <!-- 海域健康判定：健康判定采用单回查 -->
+          <div v-if="meta.key === 'sea_area_health'" class="detail-section">
+            <h4>健康判定采用单（证据冻结）</h4>
+            <div v-if="detailEvidence?.found" class="evidence-box">
+              <p class="todo-empty">
+                定稿/在办分级：<strong>{{ detailEvidence.entry['健康分级'] }}</strong>；
+                采用溶氧 {{ detailEvidence.entry['采用溶解氧'] }}（{{ detailEvidence.entry['证据版本'] }}）；
+                盐度 {{ detailEvidence.entry['采用盐度'] }}
+              </p>
+              <h5>复测来源版本链</h5>
+              <p v-if="!detailEvidence.retest_chain.length" class="todo-empty">无复测，全部取自原始水质条目。</p>
+              <table v-else class="data-table inner-table">
+                <thead>
+                  <tr><th>复测编号</th><th>版本</th><th>参数</th><th>复测读数</th><th>状态</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="v in detailEvidence.retest_chain" :key="String(v.id)">
+                    <td>{{ v['复测编号'] }}</td>
+                    <td>{{ v['版本号'] }}</td>
+                    <td>{{ v['复测参数'] }}</td>
+                    <td>{{ v['复测读数'] }}</td>
+                    <td>{{ v.status }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <h5>当前生效值对照（续办核对）</h5>
+              <ul class="trace-list">
+                <li v-for="(trace, param) in detailEvidence.current_effective_values" :key="String(param)">
+                  <strong>{{ param }}</strong>：当前 {{ trace.value }}
+                  <span class="trace-meta">{{ trace.source }}（{{ trace.version }}）</span>
+                  <span v-if="trace.superseded" class="trace-old">原值 {{ trace.original_value }} 已留存</span>
+                </li>
+              </ul>
+              <h5>本轮确认卡点</h5>
+              <p v-if="detailPreview?.confirmable" class="todo-ok">证据链齐备，可执行「确认结果」。</p>
+              <p v-else class="todo-waiting">
+                尚有 {{ detailPreview?.pending_retests?.length ?? 0 }} 条复测回执未下达，确认前不收取半套更正。
+              </p>
+            </div>
+            <div class="todo-actions">
+              <button class="btn" type="button" @click="openModule('water_quality_retest')">前往水质复测办理</button>
+              <button class="btn" type="button" @click="openModule('water_quality')">查看水质采样记录</button>
+            </div>
+          </div>
+        </template>
+      </section>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -162,18 +312,28 @@ const {
   showCreate,
   creating,
   createValues,
+  showDetail,
+  detailLoading,
+  detailRow,
+  detailEvidence,
+  detailPreview,
   stationMapData,
   redTideData,
   redTideRisk,
   stats,
   stationChains,
   statusSummary,
+  pendingHealthChecks,
   extractCrossLinks,
   resetFilters,
   exportRows,
   openCreate,
   submitCreate,
   runAction,
+  openDetail,
+  closeDetail,
+  openModule,
+  reload,
 } = useWorkbench(props.moduleKey)
 </script>
 
@@ -315,5 +475,107 @@ const {
 .cross-links-cell .cross-link-tag {
   display: block;
   margin: 1px 0;
+}
+.health-todo-panel {
+  background: linear-gradient(135deg, #fdf2e9 0%, #fef9f3 100%);
+  border: 1px solid #f0c9a8;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.todo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+.todo-card {
+  background: #fff;
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.todo-card.blocked { border-left: 3px solid #e67e22; }
+.todo-card.ready { border-left: 3px solid #27ae60; }
+.todo-head { display: flex; justify-content: space-between; align-items: center; }
+.todo-status {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 3px;
+  background: #fdebd0;
+  color: #d35400;
+}
+.todo-card.ready .todo-status { background: #e8f8f0; color: #27ae60; }
+.todo-waiting { color: #c0392b; }
+.todo-waiting em {
+  font-style: normal;
+  background: #fde8e8;
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-right: 4px;
+}
+.todo-ok { color: #27ae60; font-weight: 600; }
+.todo-empty { color: #888; font-size: 12px; margin: 4px 0; }
+.todo-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.detail-modal {
+  max-width: 820px;
+  width: min(820px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 2px solid #3498db;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+.detail-head h3 { margin: 0; color: #1a5276; }
+.detail-loading { color: #888; }
+.detail-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+.detail-field { display: flex; flex-direction: column; gap: 2px; }
+.detail-field dt { font-size: 11px; color: #888; }
+.detail-field dd { margin: 0; font-size: 13px; color: #222; word-break: break-all; }
+.detail-section {
+  border-top: 1px solid #eee;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.detail-section h4 {
+  margin: 8px 0;
+  font-size: 14px;
+  color: #1a5276;
+}
+.detail-section h5 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: #555;
+}
+.inner-table { font-size: 12px; }
+.trace-list {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.trace-meta { color: #2980b9; margin-left: 6px; }
+.trace-old { color: #c0392b; margin-left: 6px; }
+.trace-keep { color: #7f8c8d; margin-left: 6px; }
+.evidence-box {
+  background: #f8fbff;
+  border: 1px solid #d6eaf8;
+  border-radius: 6px;
+  padding: 10px 12px;
 }
 </style>

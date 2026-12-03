@@ -98,8 +98,10 @@ def cross_reference(module: str) -> dict:
 
 @router.get("/water-quality-trend/{station}")
 def water_quality_trend(station: str = Path(...)) -> dict:
-    """水质时间序列趋势分析"""
-    rows = [r for r in store.rows("water_quality") if r.get("监测站点") == station]
+    """水质时间序列趋势分析（生效版本：被复测替代的旧值不重复进入趋势）"""
+    from app.services.water_evidence import effective_quality_row
+    raw = [r for r in store.rows("water_quality") if r.get("监测站点") == station]
+    rows = [effective_quality_row(store, r) for r in raw]
     by_month = {}
     for r in rows:
         dt = r.get("监测时间", "")
@@ -111,6 +113,41 @@ def water_quality_trend(station: str = Path(...)) -> dict:
         "station": station, "total_records": len(rows),
         "abnormal": abnormal, "by_month": by_month,
         "trend_analysis": trend, "recent": rows[:5],
+    }
+
+
+@router.get("/health-rating/preview")
+def health_rating_preview(
+    station: str = Query(..., description="监测站点名称"),
+    sample: str | None = Query(default=None, description="样品编号，如 wq_241"),
+) -> dict:
+    """健康评级接口预览：返回当前可查水质证据将产生的分级、采用值与待回执卡点。"""
+    from app.services.sea_area_health import SeaAreaHealthService
+    return SeaAreaHealthService().health_grade_preview(station, sample)
+
+
+@router.get("/health-rating/{ticket}/evidence")
+def health_rating_evidence(ticket: str = Path(..., description="判定单号，如 H31")) -> dict:
+    """回查健康判定采用单：冻结证据快照、复测来源版本链与当前生效值对照。"""
+    from app.services.water_evidence import effective_value, retest_chain
+    entry = next((r for r in store.rows("sea_area_health")
+                  if r.get("判定单号") == ticket), None)
+    if entry is None:
+        return {"ticket": ticket, "found": False}
+    sample = entry.get("关联样品编号")
+    original = next((r for r in store.rows("water_quality")
+                     if r.get("样品编号") == sample), None)
+    current_trace = {}
+    if original is not None:
+        current_trace = {
+            parameter: effective_value(store, original, parameter)
+            for parameter in ("溶解氧", "盐度读数", "水温读数", "pH值", "浊度")
+            if parameter in original
+        }
+    return {
+        "ticket": ticket, "found": True, "entry": entry,
+        "retest_chain": retest_chain(store, sample) if sample else [],
+        "current_effective_values": current_trace,
     }
 
 

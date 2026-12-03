@@ -46,6 +46,29 @@ export async function runAction(
   return await response.json()
 }
 
+/** 读取单条业务记录详情（含复测版本链、证据快照等留痕信息） */
+export async function getEntry(key: string, id: number): Promise<any> {
+  const response = await request(`/api/${key}/${id}`)
+  if (!response.ok) throw new Error('业务详情读取失败')
+  return await response.json()
+}
+
+/** 健康评级接口预览：当前可查水质证据将产生的分级、采用值与待回执卡点 */
+export async function loadHealthRatingPreview(station: string, sample?: string): Promise<any> {
+  const query = new URLSearchParams({ station })
+  if (sample) query.set('sample', sample)
+  const response = await request(`/api/analysis/health-rating/preview?${query}`)
+  if (!response.ok) throw new Error('健康评级预览读取失败')
+  return await response.json()
+}
+
+/** 回查健康判定采用单：冻结证据快照、复测来源版本链与当前生效值对照 */
+export async function loadHealthEvidence(ticket: string): Promise<any> {
+  const response = await request(`/api/analysis/health-rating/${encodeURIComponent(ticket)}/evidence`)
+  if (!response.ok) throw new Error('健康判定采用单回查失败')
+  return await response.json()
+}
+
 export async function downloadEntries(
   key: string,
   filters: Record<string, string> = {},

@@ -125,6 +125,8 @@ const state = ref<'loading' | 'ready' | 'error'>('loading')
 const dependencyMap: Record<string, string[]> = {
   'station_register': ['水质监测', '营养盐', '海流', '海气', '设备'],
   'water_quality': ['站点登记', '赤潮预警', '营养盐'],
+  'water_quality_retest': ['水质监测', '海域健康判定'],
+  'sea_area_health': ['水质监测', '水质复测版本', '评价报告'],
   'nutrient_monitor': ['水质监测', '赤潮预警', '评价报告'],
   'red_tide_alert': ['水质监测', '营养盐'],
   'plankton_survey': ['底栖生物', '沉积物', '多样性'],
